@@ -1,0 +1,16 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+backend/media/
+backend/staticfiles/
+node_modules/
+.next/
+*.log
+.DS_Store
+celerybeat-schedule*
+backend/private_media/
+.env.prod
+.pytest_cache/
+.coverage
+backend/private_media/

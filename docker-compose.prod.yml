@@ -1,0 +1,72 @@
+# Production sketch. Not wired to any host: adjust domains, secrets and volumes first.
+# Usage: docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+x-backend: &backend
+  build: ./backend
+  env_file: .env.prod
+  restart: unless-stopped
+  depends_on: [db, redis]
+  volumes:
+    - private_media:/app/private_media   # invoice PDFs (use S3 + private ACL instead if you prefer)
+    - static:/app/staticfiles
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    env_file: .env.prod
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      retries: 10
+
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    volumes: [redisdata:/data]
+
+  migrate:                      # one-shot: schema + static files, then exits
+    <<: *backend
+    restart: "no"
+    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput"
+
+  backend:                      # Daphne serves HTTP and WebSockets
+    <<: *backend
+    command: daphne -b 0.0.0.0 -p 8000 config.asgi:application
+    depends_on: [db, redis, migrate]
+
+  worker:
+    <<: *backend
+    command: celery -A config worker -l info --concurrency 2
+    depends_on: [backend]
+
+  beat:                         # exactly ONE instance, ever
+    <<: *backend
+    command: celery -A config beat -l info
+    depends_on: [backend]
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+      args:
+        NEXT_PUBLIC_API_URL: https://api.example.com
+    restart: unless-stopped
+    command: npm run start
+
+  caddy:                        # TLS + routing; automatic HTTPS certificates
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - static:/srv/static:ro
+      - caddy_data:/data
+    depends_on: [backend, frontend]
+
+volumes:
+  pgdata:
+  redisdata:
+  private_media:
+  static:
+  caddy_data:

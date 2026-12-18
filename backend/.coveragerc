@@ -1,0 +1,10 @@
+[run]
+source = apps/auctions, apps/invoices
+omit =
+    */migrations/*
+    */tests.py
+    */test_*.py
+
+[report]
+show_missing = True
+fail_under = 80

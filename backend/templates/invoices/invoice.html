@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>Invoice {{ invoice.number }}</title>
+<style>
+  @font-face { font-family: "Plus Jakarta Sans"; font-weight: 700; src: url("fonts/plus-jakarta-sans-latin-700-normal.woff") format("woff"); }
+  @font-face { font-family: "Plus Jakarta Sans"; font-weight: 800; src: url("fonts/plus-jakarta-sans-latin-800-normal.woff") format("woff"); }
+  @page { size: A4; margin: 0 0 18mm 0;
+    @bottom-center { content: "{{ company.name }} · VAT No. {{ company.vat_number }}"; font-family: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", sans-serif; font-size: 8pt; color: #64748b; } }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", sans-serif; font-size: 9.5pt; color: #0f172a; line-height: 1.45; margin: 0; }
+  h1, .brand, .grand td { font-family: "Plus Jakarta Sans", "Helvetica Neue", Helvetica, Arial, sans-serif; letter-spacing: -0.02em; }
+  .bar { background: #4338ca; color: #fff; padding: 11mm 15mm 9mm; display: table; width: 100%; }
+  .bar > div { display: table-cell; vertical-align: top; }
+  .brand { font-size: 20pt; font-weight: 800; }
+  .bar .small { color: #c7d2fe; }
+  .doc { text-align: right; }
+  .doc h1 { margin: 0 0 1.5mm; font-size: 20pt; font-weight: 800; letter-spacing: 0.04em; }
+  .page { padding: 0 15mm; }
+  .muted { color: #64748b; }
+  .small { font-size: 8.5pt; }
+  .meta { margin-top: 9mm; width: 100%; border-collapse: collapse; }
+  .meta td { vertical-align: top; width: 50%; padding: 0; }
+  .label { font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.1em; color: #64748b; margin-bottom: 1mm; }
+  .dates { width: 100%; border-collapse: collapse; }
+  .dates td { padding: 0.8mm 0; }
+  .dates td:last-child { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+  table.items { width: 100%; border-collapse: collapse; margin-top: 10mm; table-layout: fixed; }
+  table.items th { background: #eef2ff; color: #312e81; font-size: 7.5pt; text-transform: uppercase; letter-spacing: 0.04em; text-align: right; padding: 2.2mm 1.6mm; border-bottom: 1px solid #e2e8f0; }
+  table.items td { padding: 3mm 1.6mm; text-align: right; border-bottom: 1px solid #e2e8f0; font-variant-numeric: tabular-nums; }
+  table.items th.l, table.items td.l { text-align: left; }
+  .desc { word-wrap: break-word; overflow-wrap: anywhere; }
+  .totals { width: 82mm; margin: 8mm 0 0 auto; border-collapse: collapse; page-break-inside: avoid; }
+  .totals td { padding: 1.6mm 0; font-variant-numeric: tabular-nums; border-bottom: 1px solid #e2e8f0; }
+  .totals td:last-child { text-align: right; }
+  .totals tr.grand td { background: #eef2ff; color: #312e81; border-bottom: 0; border-top: 2px solid #4338ca; padding: 3.2mm 3mm; font-size: 13pt; font-weight: 800; }
+  .terms { margin-top: 12mm; padding: 4mm; background: #f8fafc; border-left: 3px solid #4338ca; page-break-inside: avoid; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <div>
+      <div class="brand">{{ company.name }}</div>
+      <div class="small">{{ company.address|linebreaksbr }}<br>{{ company.email }}<br>VAT No. {{ company.vat_number }}</div>
+    </div>
+    <div class="doc">
+      <h1>TAX INVOICE</h1>
+      <div><strong>{{ invoice.number }}</strong></div>
+    </div>
+  </div>
+  <div class="page">
+
+  <table class="meta">
+    <tr>
+      <td>
+        <div class="label">Bill to</div>
+        <strong>{{ invoice.buyer_name }}</strong><br>
+        <span class="muted">{{ invoice.buyer_email }}</span>
+        <div class="label" style="margin-top:5mm">Seller (vendor)</div>
+        {{ invoice.seller_company }}
+      </td>
+      <td>
+        <table class="dates">
+          <tr><td class="muted">Invoice number</td><td>{{ invoice.number }}</td></tr>
+          <tr><td class="muted">Issue date</td><td>{{ invoice.issued_at|date:"j F Y" }}</td></tr>
+          <tr><td class="muted">Due date</td><td>{{ invoice.due_date|date:"j F Y" }}</td></tr>
+          <tr><td class="muted">Auction reference</td><td>#{{ invoice.auction_id }}</td></tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+
+  <table class="items">
+    <colgroup>
+      <col style="width:9%"><col style="width:23%"><col style="width:12.5%"><col style="width:12.5%">
+      <col style="width:12.5%"><col style="width:7.5%"><col style="width:11%"><col style="width:12%">
+    </colgroup>
+    <thead>
+      <tr>
+        <th class="l">Lot</th><th class="l">Description</th><th>Hammer price</th>
+        <th>Buyer's premium ({{ invoice.premium_percent|floatformat:"-2" }}%)</th>
+        <th>Net</th><th>VAT %</th><th>VAT</th><th>Line total</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="l">{{ invoice.lot_number }}</td>
+        <td class="l desc">{{ invoice.lot_title }}<br><span class="muted small">Sold by {{ invoice.seller_company }}</span></td>
+        <td>£{{ invoice.hammer_price|floatformat:"2g" }}</td>
+        <td>£{{ invoice.premium_amount|floatformat:"2g" }}</td>
+        <td>£{{ net|floatformat:"2g" }}</td>
+        <td>{{ invoice.vat_rate|floatformat:"-2" }}%</td>
+        <td>£{{ invoice.vat_amount|floatformat:"2g" }}</td>
+        <td><strong>£{{ invoice.total|floatformat:"2g" }}</strong></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <table class="totals">
+    <tr><td class="muted">Hammer price</td><td>£{{ invoice.hammer_price|floatformat:"2g" }}</td></tr>
+    <tr><td class="muted">Buyer's premium ({{ invoice.premium_percent|floatformat:"-2" }}%)</td><td>£{{ invoice.premium_amount|floatformat:"2g" }}</td></tr>
+    <tr><td>Net total</td><td>£{{ net|floatformat:"2g" }}</td></tr>
+    <tr><td class="muted">VAT ({{ invoice.vat_rate|floatformat:"-2" }}%)</td><td>£{{ invoice.vat_amount|floatformat:"2g" }}</td></tr>
+    <tr class="grand"><td>Total due (GBP)</td><td>£{{ invoice.total|floatformat:"2g" }}</td></tr>
+  </table>
+
+  <div class="terms">
+    <div class="label">Payment terms</div>
+    {{ payment_terms }} Please quote <strong>{{ invoice.number }}</strong> with your payment.
+  </div>
+  </div>
+</body>
+</html>

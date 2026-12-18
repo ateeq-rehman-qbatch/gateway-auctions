@@ -1,0 +1,12 @@
+# Sketch: replace the domains. Caddy handles HTTPS and proxies WebSockets automatically.
+example.com {
+	reverse_proxy frontend:3000
+}
+
+api.example.com {
+	handle_path /static/* {
+		root * /srv/static
+		file_server
+	}
+	reverse_proxy backend:8000
+}

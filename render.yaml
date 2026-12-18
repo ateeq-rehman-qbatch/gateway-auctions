@@ -1,0 +1,100 @@
+# Render Blueprint: Postgres + Key Value (Redis-compatible) + Django web service + Celery worker.
+# Everything lives in one region so internal URLs work; change `region` in all four places together.
+# Values marked `sync: false` are prompted for when the Blueprint is first applied (and never stored in git).
+
+databases:
+  - name: gateway-db
+    region: frankfurt
+    plan: basic-256mb
+    databaseName: gateway
+    user: gateway
+    ipAllowList: []            # internal connections only
+
+services:
+  - type: keyvalue
+    name: gateway-redis
+    region: frankfurt
+    plan: starter
+    maxmemoryPolicy: noeviction   # Celery broker: never evict queued tasks
+    ipAllowList: []               # internal connections only
+
+  # Daphne serves HTTP and WebSockets (ASGI).
+  - type: web
+    name: gateway-api
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    dockerCommand: daphne -b 0.0.0.0 -p $PORT config.asgi:application
+    healthCheckPath: /api/health/
+    preDeployCommand: python manage.py migrate --noinput
+    envVars:
+      - key: DEBUG
+        value: "False"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase: { name: gateway-db, property: connectionString }
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: gateway-redis, property: connectionString }
+      - key: ALLOWED_HOSTS            # custom domains only; the *.onrender.com host is added automatically
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS     # e.g. https://gateway-auctions.vercel.app  (no trailing slash)
+        sync: false
+      - key: CSRF_TRUSTED_ORIGINS     # the same value as CORS_ALLOWED_ORIGINS, plus the API origin for /admin/
+        sync: false
+      - key: NUM_PROXIES              # Render adds one proxy hop; makes login throttling see the real client IP
+        value: "1"
+      - key: USE_S3
+        value: "True"
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_STORAGE_BUCKET_NAME  # public bucket: lot photos under media/
+        sync: false
+      - key: AWS_PRIVATE_BUCKET_NAME  # private bucket: invoice PDFs
+        sync: false
+      - key: AWS_S3_REGION_NAME
+        sync: false
+      - key: AWS_S3_ENDPOINT_URL      # only for R2 / Spaces / MinIO; leave blank for AWS S3
+        sync: false
+      - key: AWS_S3_CUSTOM_DOMAIN     # optional CDN host for photos
+        sync: false
+
+  # Celery worker with the beat scheduler embedded (-B). Exactly ONE instance: two would double-run the sweeps.
+  - type: worker
+    name: gateway-worker
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    numInstances: 1
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    dockerCommand: celery -A config worker -B -l info
+    envVars:
+      - key: DEBUG
+        value: "False"
+      - key: SECRET_KEY
+        generateValue: true           # the worker never verifies JWTs, so it need not match the web service
+      - key: DATABASE_URL
+        fromDatabase: { name: gateway-db, property: connectionString }
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: gateway-redis, property: connectionString }
+      - key: USE_S3
+        value: "True"
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_STORAGE_BUCKET_NAME
+        sync: false
+      - key: AWS_PRIVATE_BUCKET_NAME
+        sync: false
+      - key: AWS_S3_REGION_NAME
+        sync: false
+      - key: AWS_S3_ENDPOINT_URL
+        sync: false
+      - key: AWS_S3_CUSTOM_DOMAIN
+        sync: false

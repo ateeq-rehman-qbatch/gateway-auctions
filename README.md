@@ -110,3 +110,6 @@ See `.env.example`. Key ones:
 | `PRIVATE_MEDIA_ROOT` | Where invoice PDFs are stored |
 | `AUCTION_MIN_DURATION_MINUTES` | Minimum auction length (default 10; `.env` sets 1 for local testing) |
 | `NEXT_PUBLIC_API_URL` | API base URL used by the browser |
+| `NEXT_PUBLIC_WS_URL` | WebSocket base URL (`wss://` in production); defaults to the API URL with `ws` |
+| `DATABASE_URL`, `REDIS_URL` | Override the discrete `POSTGRES_*` settings / Redis default (used on Render) |
+| `USE_S3`, `AWS_*` | Object storage for photos (public) and invoice PDFs (private); see DEPLOYMENT.md |

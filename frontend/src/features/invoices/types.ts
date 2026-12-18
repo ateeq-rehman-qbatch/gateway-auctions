@@ -1,0 +1,22 @@
+export type Invoice = {
+  id: number;
+  number: string;
+  auction_id: number;
+  issued_at: string;
+  due_date: string;
+  buyer_name: string;
+  buyer_email: string;
+  seller_company: string;
+  lot_number: number;
+  lot_title: string;
+  hammer_price: string;
+  premium_percent: string;
+  premium_amount: string;
+  net_amount: string;
+  vat_rate: string;
+  vat_amount: string;
+  total: string;
+  pdf_ready: boolean;
+  generated_at: string | null;
+  download_url: string | null;
+};
