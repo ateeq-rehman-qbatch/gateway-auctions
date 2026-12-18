@@ -81,7 +81,7 @@ CI (`.github/workflows/ci.yml`) runs the backend tests with Postgres and Redis, 
 
 ## Production notes
 
-`docker-compose.prod.yml` and `Caddyfile` are a sketch: Daphne (HTTP + WebSockets) behind Caddy, a one-shot `migrate` + `collectstatic` service, Celery worker and Beat, S3 for media.
+`docker-compose.prod.yml` runs the backend only, behind a shared Caddy that lives in its own repository: Daphne (HTTP + WebSockets), a one-shot `migrate` service, Celery worker and Beat, Postgres, Redis, and a file server for photos (photos and invoices are stored in Docker volumes, no S3). It publishes no ports. Full steps: DEPLOYMENT.md.
 
 ```bash
 cp .env.prod.example .env.prod      # fill in secrets
@@ -90,8 +90,8 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 
 - **Celery**: `celery -A config worker -l info` runs tasks (auction start/close, invoice PDFs). `celery -A config beat -l info` runs the 30s auction sweep and 60s invoice sweep. Run exactly one Beat. If Beat or the broker is down, auctions still close on the next sweep.
 - **Backups**: dump Postgres daily and keep 14 days, for example a cron entry
-  `0 3 * * * docker compose exec -T db pg_dump -U gateway gateway | gzip > /backups/gateway-$(date +\%F).sql.gz`.
-  Back up the invoice store (`private_media` volume or the S3 bucket) too; invoices are legal records.
+  `0 3 * * * cd /opt/gateway-auctions && docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T db pg_dump -U gateway gateway | gzip > /backups/gateway-$(date +\%F).sql.gz`.
+  Back up the photos and invoices (`media` and `private_media` volumes, or the S3 buckets) too; see DEPLOYMENT.md. Invoices are legal records.
 - **Scaling**: more Daphne or worker replicas work as is (Redis carries channels and rate-limit counters).
 
 ## Environment variables

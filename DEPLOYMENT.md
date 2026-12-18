@@ -104,6 +104,55 @@ python manage.py createsuperuser
 
 Then sign in at `https://<api-host>/admin/`.
 
+## Alternative: backend behind a shared Caddy
+
+Instead of Render (step 2), run the backend on a server where one Caddy already serves ports 80 and
+443 for every application (the `edge-proxy` repository, `/opt/caddy` on the host).
+`docker-compose.prod.yml` runs Daphne, the Celery worker, Beat, Postgres, Redis and a small file server
+for photos, and publishes no ports. Vercel (step 3) stays the same.
+
+**No S3 needed: skip step 1.** Photos and invoice PDFs are stored on the server, in the Docker volumes
+`media` and `private_media`. Photos are public at `https://<api-host>/media/`; invoices are only
+reachable through the API's permission check.
+
+1. Point the API hostname's DNS at the server.
+2. Clone this repository to `/opt/gateway-auctions` and create the settings file there, then fill it in:
+   ```bash
+   install -m 600 .env.prod.example .env.prod
+   ```
+3. Start it. This also creates the `gateway-auctions` network that Caddy joins:
+   ```bash
+   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+   ```
+   The same command with `ps` must show `gateway-auctions-api` as healthy. Always pass both options:
+   plain `docker compose` means the development stack.
+4. Only then, deploy the matching edge-proxy change: `git pull` and `docker compose up -d` in
+   `/opt/caddy`. Joining a network recreates Caddy, so every site on the server drops for a few seconds.
+5. Create the admin user:
+   ```bash
+   docker compose -f docker-compose.prod.yml --env-file .env.prod exec gateway-auctions-api python manage.py createsuperuser
+   ```
+6. In Vercel, set `NEXT_PUBLIC_API_URL` to `https://<api-host>` and `NEXT_PUBLIC_WS_URL` to
+   `wss://<api-host>`, leave `NEXT_PUBLIC_MEDIA_URL` unset, redeploy, and run the smoke test below
+   (photo URLs point at the API host here, not a bucket).
+
+Update later with `git pull`, then the `up -d --build` command from step 3; migrations run first. After
+editing `.env.prod`, run it again (`restart` keeps the old values). Changing `POSTGRES_PASSWORD` after
+the first start does not change the database's own password.
+
+Back up the database, photos and invoices daily, and copy them off the server; this disk holds the only
+copy (invoices are legal records):
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > gateway-$(date +%F).sql.gz
+```
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.prod exec -T gateway-auctions-api tar czf - -C /app media private_media > gateway-files-$(date +%F).tar.gz
+```
+
+Never run `down -v` on this stack: it deletes the database, the photos and the invoices.
+
 ## 6. Smoke-test checklist
 
 - [ ] `GET https://<api-host>/api/health/` → `{"status":"ok"}`; the Vercel site loads with no CORS errors in the console.

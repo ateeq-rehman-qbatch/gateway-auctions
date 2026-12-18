@@ -1,72 +1,128 @@
-# Production sketch. Not wired to any host: adjust domains, secrets and volumes first.
+# Production backend, on a machine where a shared Caddy (the edge-proxy repository) already owns ports
+# 80 and 443. Publishes no ports: Caddy reaches gateway-auctions-api:8000 over the `gateway-auctions`
+# network (and gateway-auctions-media:8080 for photos), which this file creates. The frontend is hosted separately (Vercel).
+# Steps: DEPLOYMENT.md, "Alternative: backend behind a shared Caddy".
+#
 # Usage: docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+name: gateway-auctions
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: "3" }
+
 x-backend: &backend
-  build: ./backend
-  env_file: .env.prod
+  image: gateway-auctions-backend:local   # built by gateway-auctions-api below
+  pull_policy: never
   restart: unless-stopped
-  depends_on: [db, redis]
+  env_file: [.env.prod]
+  # Override whatever the env file says: these are fixed by this file.
+  environment: &backend-env
+    DEBUG: "False"
+    USE_S3: "False"                       # files live in the two volumes below
+    MEDIA_URL: /media/
+    MEDIA_ROOT: /app/media
+    PRIVATE_MEDIA_ROOT: /app/private_media
+    NUM_PROXIES: "1"                      # Caddy; per-IP rate limits rely on it
+    POSTGRES_HOST: db
+    POSTGRES_PORT: "5432"
+    REDIS_URL: redis://redis:6379/0
+    CELERY_BROKER_URL: redis://redis:6379/0
+    CELERY_RESULT_BACKEND: redis://redis:6379/0
   volumes:
-    - private_media:/app/private_media   # invoice PDFs (use S3 + private ACL instead if you prefer)
-    - static:/app/staticfiles
+    - media:/app/media                    # lot photos: public, served by gateway-auctions-media
+    - private_media:/app/private_media    # invoice PDFs: served only by the API, after a permission check
+  logging: *logging
 
 services:
   db:
     image: postgres:16
     restart: unless-stopped
-    env_file: .env.prod
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set in .env.prod}
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env.prod}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env.prod}
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 10s
-      retries: 10
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    logging: *logging
 
   redis:
     image: redis:7
     restart: unless-stopped
     volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
 
-  migrate:                      # one-shot: schema + static files, then exits
+  migrate:                                # one-shot: applies migrations, then exits
     <<: *backend
     restart: "no"
-    command: sh -c "python manage.py migrate --noinput && python manage.py collectstatic --noinput"
+    command: python manage.py migrate --noinput
+    depends_on:
+      db: { condition: service_healthy }
 
-  backend:                      # Daphne serves HTTP and WebSockets
+  # Daphne: REST, WebSockets, and the admin's static files (WhiteNoise). The specific name matters:
+  # Caddy sits on several applications' networks, where a plain `backend` could be ambiguous.
+  gateway-auctions-api:
     <<: *backend
+    build: ./backend
     command: daphne -b 0.0.0.0 -p 8000 config.asgi:application
-    depends_on: [db, redis, migrate]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      # Django answers only to hosts in ALLOWED_HOSTS, so send the first one.
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import os, urllib.request as u
+          host = os.environ["ALLOWED_HOSTS"].split(",")[0].strip()
+          u.urlopen(u.Request("http://127.0.0.1:8000/api/health/", headers={"Host": host}), timeout=4)
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+    networks: [default, edge]
 
-  worker:
-    <<: *backend
-    command: celery -A config worker -l info --concurrency 2
-    depends_on: [backend]
-
-  beat:                         # exactly ONE instance, ever
-    <<: *backend
-    command: celery -A config beat -l info
-    depends_on: [backend]
-
-  frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile.prod
-      args:
-        NEXT_PUBLIC_API_URL: https://api.example.com
-    restart: unless-stopped
-    command: npm run start
-
-  caddy:                        # TLS + routing; automatic HTTPS certificates
+  # Serves lot photos at /media/ (Django does not when DEBUG is off). Sees only the photos, read-only.
+  gateway-auctions-media:
     image: caddy:2
     restart: unless-stopped
-    ports: ["80:80", "443:443"]
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - static:/srv/static:ro
-      - caddy_data:/data
-    depends_on: [backend, frontend]
+    command: caddy file-server --root /srv --listen :8080
+    volumes: [media:/srv/media:ro]
+    networks: [edge]
+    logging: *logging
 
+  worker:                                 # closes auctions, generates invoice PDFs
+    <<: *backend
+    command: celery -A config worker -l info --concurrency 2
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  beat:                                   # exactly ONE instance, ever
+    <<: *backend
+    command: celery -A config beat -l info --pidfile= -s /tmp/celerybeat-schedule
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+# The database, Redis and Celery stay on the project's default network, out of Caddy's reach.
+networks:
+  edge:
+    name: gateway-auctions
+
+# `down -v` deletes the database, the photos and the invoices.
 volumes:
   pgdata:
   redisdata:
+  media:
   private_media:
-  static:
-  caddy_data:
